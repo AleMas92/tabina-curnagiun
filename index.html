@@ -47,7 +47,7 @@ button,input{font:inherit;color:inherit}
 .hp i{display:block;height:100%;background:#7be36a;transition:width .15s}
 .fire{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(60px,calc(env(safe-area-inset-bottom) + 44px));width:96px;height:96px;border-radius:50%;border:3px solid #fff8;background:rgba(196,64,30,.9);color:#fff;font-family:"Archivo Black",sans-serif;font-size:15px;touch-action:none}
 .fire:focus-visible{outline:3px solid #fff}
-.talk{position:fixed;right:max(126px,calc(env(safe-area-inset-right) + 126px));bottom:max(116px,calc(env(safe-area-inset-bottom) + 100px));width:64px;height:64px;border-radius:50%;border:3px solid #fff8;background:rgba(40,70,46,.75);color:#fff;font-family:"Archivo Black",sans-serif;font-size:11px;touch-action:none}
+.talk{z-index:5;position:fixed;right:max(126px,calc(env(safe-area-inset-right) + 126px));bottom:max(116px,calc(env(safe-area-inset-bottom) + 100px));width:68px;height:68px;border-radius:50%;border:3px solid #fff8;background:rgba(40,70,46,.75);color:#fff;font-family:"Archivo Black",sans-serif;font-size:11px;touch-action:none}
 .talk.on{background:#3fae5a;box-shadow:0 0 0 6px #3fae5a55}.talk[hidden]{display:none}
 .jump{position:fixed;right:max(126px,calc(env(safe-area-inset-right) + 126px));bottom:max(36px,calc(env(safe-area-inset-bottom) + 20px));width:70px;height:70px;border-radius:50%;border:3px solid #fff8;background:rgba(40,40,46,.7);color:#fff;font-family:"Archivo Black",sans-serif;font-size:12px;touch-action:none}
 .pick{position:fixed;left:50%;transform:translateX(-50%);bottom:max(190px,calc(env(safe-area-inset-bottom) + 176px));min-width:150px;min-height:54px;white-space:nowrap;border-radius:14px;border:2px solid #fff;background:#ffd84d;color:#231c08;font-family:"Archivo Black",sans-serif;font-size:16px;touch-action:none;padding:0 16px}
@@ -90,7 +90,7 @@ button,input{font:inherit;color:inherit}
 <div class="hint" id="hint">Pollice sinistro: cammina · destro: guarda</div>
 <button class="fire" id="fire" aria-label="Spara">SPARA</button>
 <button class="jump" id="jump" aria-label="Salta">SALTA</button>
-<button class="talk" id="talk" aria-label="Tieni premuto per parlare" hidden>PARLA</button>
+<button class="talk" id="talk" aria-label="Accendi o spegni il microfono" hidden>MIC OFF</button>
 <button class="pick" id="pick" hidden>PRENDI</button>
 <div class="ammo" id="ammo"><b id="ammoN">50</b><span>colpi</span></div>
 
@@ -123,7 +123,7 @@ button,input{font:inherit;color:inherit}
     <div class="sw" id="sw"></div>
     <button class="go" id="play">Gioca in piazza Italia</button>
     <button class="go" id="play2" style="background:#3d5a2a;color:#ffe9a8">Gioca sulla collina della Torre</button>
-    <small>Telefono: pollice sinistro per camminare, destro per guardare, tasto rosso per sparare (tienilo premuto e trascina per mirare mentre spari), SALTA anche due volte in aria, tieni premuto PARLA per parlare con gli altri (chi è vicino si sente più forte). Hai 50 colpi: le casse verdi di munizioni danno +10 colpi, quelle bianche con la croce +25 salute. Computer: clic per bloccare il mouse, WASD per muoverti, Shift per scattare, spazio per saltare, E per raccogliere, T (tenuto premuto) per parlare, clic per sparare, Esc per liberare il mouse. Le altezze delle case sono stimate: la mappa non le riporta. Dati mappa © OpenStreetMap contributors.</small>
+    <small>Telefono: pollice sinistro per camminare, destro per guardare, tasto rosso per sparare (tienilo premuto e trascina per mirare mentre spari), SALTA anche due volte in aria, tocca MIC per accendere o spegnere il microfono (chi è vicino si sente più forte). Hai 50 colpi: le casse verdi di munizioni danno +10 colpi, quelle bianche con la croce +25 salute. Computer: clic per bloccare il mouse, WASD per muoverti, Shift per scattare, spazio per saltare, E per raccogliere, T per accendere o spegnere il microfono, clic per sparare, Esc per liberare il mouse. Le altezze delle case sono stimate: la mappa non le riporta. Dati mappa © OpenStreetMap contributors.</small>
   </div>
 </div>
 
@@ -720,11 +720,14 @@ function voiceTick(){if(!voice.peer||!voice.rid||voice.peer.destroyed)return;
     const vv=voice.calls.get(rid);if(vv&&vv.gain){const d=Math.hypot((+s.x||0)-me.x,(+s.z||0)-me.z);vv.gain.gain.value=d<8?1:Math.max(.18,1-(d-8)/70)}}
   for(const[rid,v]of voice.calls)if(!nowRids.has(rid)){try{v.call.close()}catch(e){}voice.calls.delete(rid)}}
 setInterval(voiceTick,1500);
-{const tb=$('talk');let pressed=false;const on=async e=>{e.preventDefault();pressed=true;tb.classList.add('on');if(!(await voiceMic())||!pressed){if(!pressed)tb.classList.remove('on');return}voice.talking=true;voice.micGain.gain.value=1;tb.classList.add('on')};
- const off=e=>{e&&e.preventDefault();pressed=false;voice.talking=false;if(voice.micGain)voice.micGain.gain.value=0;tb.classList.remove('on')};
- tb.addEventListener('touchstart',on,{passive:false});tb.addEventListener('touchend',off,{passive:false});tb.addEventListener('touchcancel',off);
- tb.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')on(e)});tb.addEventListener('pointerup',e=>{if(e.pointerType!=='touch')off(e)});tb.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch'&&voice.talking)off(e)});
- addEventListener('keydown',e=>{if(e.code==='KeyT'&&!e.repeat&&e.target.tagName!=='INPUT')on(e)});addEventListener('keyup',e=>{if(e.code==='KeyT')off(e)})}
+{const tb=$('talk');let busy=false;
+ const setUI=()=>{tb.classList.toggle('on',voice.talking);tb.textContent=voice.talking?'MIC ON':'MIC OFF'};
+ const toggle=async e=>{if(e)e.preventDefault();if(busy)return;
+   if(voice.talking){voice.talking=false;if(voice.micGain)voice.micGain.gain.value=0;setUI();return}
+   busy=true;const ok=await voiceMic();busy=false;if(!ok)return;voice.talking=true;voice.micGain.gain.value=1;setUI();say('Microfono acceso: ti sentono tutti')};
+ let lt=0;tb.addEventListener('touchstart',e=>{lt=performance.now();toggle(e)},{passive:false});
+ tb.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||performance.now()-lt<600)return;toggle(e)});
+ addEventListener('keydown',e=>{if(e.code==='KeyT'&&!e.repeat&&e.target.tagName!=='INPUT')toggle(e)});setUI()}
 /* ---------- secondo canale: relay pubblico MQTT (passa da un server, funziona anche dove il collegamento diretto è bloccato) ---------- */
 async function mqttRoom(code){
   if(!window.mqtt){try{await loadScript('mqtt.min.js')}catch(e){await loadScript('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js')}}
