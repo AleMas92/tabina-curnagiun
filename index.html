@@ -645,9 +645,11 @@ fb.addEventListener('pointermove',e=>{if(!firing)return;me.yaw-=(e.clientX-fl.lx
 fb.addEventListener('pointerup',()=>{firing=false});fb.addEventListener('pointercancel',()=>{firing=false});
 for(const el of[$('fire'),$('jump'),$('pick'),cv]){el.addEventListener('touchend',e=>{e.preventDefault()},{passive:false});el.addEventListener('dblclick',e=>e.preventDefault())}
 document.addEventListener('gesturestart',e=>e.preventDefault());
-document.addEventListener('touchend',e=>{if(playing&&!e.target.closest('.ov'))e.preventDefault()},{passive:false});
-const jb=$('jump');jb.addEventListener('pointerdown',e=>{e.preventDefault();jump()});
-$('pick').addEventListener('pointerdown',e=>{e.preventDefault();pickUp()});
+document.addEventListener('touchend',e=>{if(playing&&!e.target.closest('.ov,button,input,a'))e.preventDefault()},{passive:false});
+const jb=$('jump');let lastT=0;
+const tap=(el,fn)=>{el.addEventListener('touchstart',e=>{e.preventDefault();lastT=performance.now();fn()},{passive:false});
+  el.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||performance.now()-lastT<500)return;e.preventDefault();fn()})};
+tap(jb,jump);tap($('pick'),pickUp);
 if(matchMedia('(pointer:fine)').matches&&!('ontouchstart'in window)){$('hint').textContent='Clic per bloccare il mouse · WASD per muoverti';}
 
 /* ---------- audio ---------- */
@@ -678,29 +680,74 @@ let room=null,peers=[],myPeer=null;const avatars=new Map(),seen=new Map();let la
 function connectRoom(r){if(!r)return;room=r;room.onPeers(ch=>{peers=ch.peers;const mine=peers.find(p=>p.sameTab);if(mine)myPeer=mine.peer;events();board();$('plN').textContent=1+others().length;if(!$('plOv').hidden)fillPlayers()},()=>{room=null})}
 const IN_CLAUDE=!!(window.claude&&window.claude.use);
 (async()=>{try{if(!IN_CLAUDE)return;connectRoom(await claude.use('room'))}catch(e){}})();
-/* ---------- multiplayer fuori da Claude: telefoni collegati tra loro (WebRTC via PeerJS) ---------- */
+/* ---------- multiplayer fuori da Claude: Firebase Realtime Database (server di Google, funziona su ogni rete) ---------- */
+const FIREBASE=null; // incollare qui la configurazione del progetto Firebase: {apiKey:'…',authDomain:'…',databaseURL:'…',projectId:'…',appId:'…'}
+async function fbRoom(code){
+  if(!window.firebase){await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js')}
+  const app=firebase.apps.length?firebase.app():firebase.initializeApp(FIREBASE),db=firebase.database(app);
+  const room=code.toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,40)||'gattinara',myId='p'+Math.random().toString(36).slice(2,10);
+  const ref=db.ref('rooms/'+room+'/players'),me=ref.child(myId),cbs=[],mine={},state={};let up=false,dirty=true,lastSent='';
+  const net=t=>{const e=$('net');if(e)e.textContent=t};
+  const deliver=()=>{state[myId]=Object.assign({},mine);const list=Object.entries(state).map(([id,pr])=>({peer:id,sameTab:id===myId,isMe:id===myId,kind:'viewer',guest:false,by:null,presence:(pr&&typeof pr==='object')?pr:{}}));for(const f of cbs)f({peers:list})};
+  db.ref('.info/connected').on('value',sn=>{up=!!sn.val();net(up?'Collegato':'Connessione…');if(up){me.onDisconnect().remove();dirty=true}});
+  const fresh=v=>v&&typeof v==='object'&&(!v.ts||Date.now()-v.ts<60000);
+  ref.on('child_added',sn=>{if(sn.key!==myId&&fresh(sn.val())){state[sn.key]=sn.val();deliver()}});
+  ref.on('child_changed',sn=>{if(sn.key!==myId){state[sn.key]=sn.val();deliver()}});
+  ref.on('child_removed',sn=>{delete state[sn.key];deliver()});
+  setInterval(()=>{if(!up)return;const j=JSON.stringify(mine);if(j===lastSent&&!dirty)return;lastSent=j;dirty=false;me.set(Object.assign({ts:firebase.database.ServerValue.TIMESTAMP},mine)).catch(()=>{})},110);
+  setInterval(()=>{dirty=true;const now=Date.now();for(const k in state)if(k!==myId&&state[k].ts&&now-state[k].ts>30000){delete state[k]}deliver()},5000); // tiene vivo e pulisce i fantasmi
+  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}deliver();return Promise.resolve()},onPeers(f){cbs.push(f);setTimeout(deliver,0);return()=>{}},connected:()=>up,peers:()=>[]};
+}
+/* ---------- secondo canale: relay pubblico MQTT (passa da un server, funziona anche dove il collegamento diretto è bloccato) ---------- */
+async function mqttRoom(code){
+  if(!window.mqtt){try{await loadScript('mqtt.min.js')}catch(e){await loadScript('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js')}}
+  const base='tabina-curnagiun/v2/'+code.toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,40)+'/',cbs=[],mine={},state={};let up=false,cl=null,last='',lastAt=0;
+  const URLS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];let ui=0;
+  const deliver=()=>{const list=Object.entries(state).map(([id,pr])=>({peer:id,sameTab:false,kind:'viewer',presence:pr}));for(const f of cbs)f({peers:list})};
+  function connect(){try{if(cl)cl.end(true)}catch(e){}
+    cl=mqtt.connect(URLS[ui%URLS.length],{clientId:'tc'+Math.random().toString(36).slice(2,10),connectTimeout:6000,reconnectPeriod:0,keepalive:20,clean:true});
+    cl.on('connect',()=>{up=true;cl.subscribe(base+'+',{qos:0})});
+    cl.on('message',(topic,buf)=>{if(buf.length>4096)return;let v;try{v=JSON.parse(buf.toString())}catch(e){return}const id=topic.slice(base.length);if(!v||typeof v!=='object'||!v.pid)return;state[id]=v;deliver()});
+    const fail=()=>{if(!up){ui++}up=false;setTimeout(connect,1500+Math.random()*1500)};cl.on('close',fail);cl.on('error',()=>{try{cl.end(true)}catch(e){}})}
+  connect();
+  setInterval(()=>{if(!up||!mine.pid)return;const j=JSON.stringify(mine),nw=Date.now();if(j===last&&nw-lastAt<1000)return;last=j;lastAt=nw;try{cl.publish(base+mine.pid,j,{qos:0})}catch(e){}},110);
+  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>up,peers:()=>[]}}
+/* ---------- i due canali insieme: vale il messaggio più recente di ciascun giocatore ---------- */
+async function hybridRoom(code){
+  const pid='u'+Math.random().toString(36).slice(2,10),cbs=[],mine={pid},got={},recv={},stamp={};let chans=[],seq=0;
+  const net=()=>{const e=$('net');if(!e)return;const a=chans[0]&&chans[0].connected(),b=chans[1]&&chans[1].connected();e.textContent=(a||b)?('Collegato'+(a&&b?' · 2 canali':b?' · via server':' · diretto')):'Connessione…'};
+  const emit=()=>{const nw=Date.now(),list=[{peer:pid,sameTab:true,isMe:true,kind:'viewer',presence:Object.assign({},mine)}];
+    for(const id in got){if(nw-(recv[id]||0)>7000)continue;list.push({peer:id,sameTab:false,isMe:false,kind:'viewer',presence:got[id]})}for(const f of cbs)f({peers:list})};
+  const take=ch=>{for(const p of ch.peers){if(p.sameTab)continue;const pr=p.presence||{},id=pr.pid;if(!id||id===pid||typeof id!=='string')continue;
+      const q=+pr.q||0;if(stamp[id]===undefined||q>stamp[id]||q<stamp[id]-1000){stamp[id]=q;got[id]=pr;recv[id]=Date.now()}}emit()};
+  for(const mk of[peerRoom,mqttRoom]){mk(code).then(r=>{chans.push(r);r.onPeers(take);r.presence(Object.assign({},mine))}).catch(()=>{})}
+  setInterval(()=>{net();emit()},1000);
+  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}mine.pid=pid;mine.q=++seq;for(const c of chans)c.presence(Object.assign({},mine));return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>chans.some(c=>c.connected()),peers:()=>[]}}
+/* ---------- canale diretto tra telefoni (PeerJS) ---------- */
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 async function peerRoom(code){
   if(!window.Peer){try{await loadScript('peerjs.min.js')}catch(e){await loadScript('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js')}}
   const HOST='tabina-curnagiun-'+code.toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,40);
-  const cbs=[],mine={};let myId=null,peer=null,isHost=false,state={},conns=new Set(),hostConn=null,timer=null,up=false;
-  const net=t=>{const e=$('net');if(e)e.textContent=t;window.__netState=t};
+  const cbs=[],mine={},seenC={};let myId=null,peer=null,isHost=false,state={},conns=new Set(),hostConn=null,timer=null,up=false;
+  const net=t=>{window.__netState=t};
   const deliver=s=>{state=s||{};if(myId)state[myId]=Object.assign({},mine);
     const list=Object.entries(state).map(([id,pr])=>({peer:id,sameTab:id===myId,isMe:id===myId,kind:'viewer',guest:false,by:null,presence:(pr&&typeof pr==='object')?pr:{}}));
     for(const f of cbs)f({peers:list});const n=list.length-1;net(isHost?(n?'Padrone di casa':'In attesa di amici'):'Collegato')};
   const reset=()=>{clearInterval(timer);conns.forEach(c=>{try{c.close()}catch(e){}});conns=new Set();if(peer){try{peer.destroy()}catch(e){}}peer=null;hostConn=null;isHost=false;state={}};
-  function host(){reset();net('Connessione…');peer=new Peer(HOST,{debug:0});
-    peer.on('open',id=>{myId=id;isHost=true;up=true;timer=setInterval(()=>{state[myId]=Object.assign({},mine);const msg={s:state};conns.forEach(c=>{if(c.open)try{c.send(msg)}catch(e){}});deliver(state)},60)});
-    peer.on('connection',c=>{c.on('open',()=>conns.add(c));c.on('data',d=>{if(d&&typeof d==='object'&&d.p&&typeof d.p==='object')state[c.peer]=d.p});
+  const OPT={debug:0,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:global.stun.twilio.com:3478'}]}};let lastHostMsg=0;
+  function host(){reset();net('Connessione…');peer=new Peer(HOST,OPT);
+    peer.on('open',id=>{myId=id;isHost=true;up=true;timer=setInterval(()=>{const nw=Date.now();for(const k in state)if(k!==myId&&seenC[k]&&nw-seenC[k]>8000){delete state[k];delete seenC[k]}state[myId]=Object.assign({},mine);const msg={s:state};conns.forEach(c=>{if(c.open)try{c.send(msg)}catch(e){}});deliver(state)},60)});
+    peer.on('connection',c=>{c.on('open',()=>conns.add(c));c.on('data',d=>{if(d&&typeof d==='object'&&d.p&&typeof d.p==='object'){state[c.peer]=d.p;seenC[c.peer]=Date.now()}});
       const bye=()=>{conns.delete(c);delete state[c.peer]};c.on('close',bye);c.on('error',bye)});
     peer.on('error',e=>{if(e.type==='unavailable-id')join();else{net('Rete non disponibile, riprovo…');setTimeout(host,2500+Math.random()*2000)}});
     peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}})}
-  function join(){reset();net('Connessione…');peer=new Peer({debug:0});
+  function join(){reset();net('Connessione…');peer=new Peer(OPT);lastHostMsg=Date.now();
     peer.on('open',id=>{myId=id;up=true;hostConn=peer.connect(HOST,{serialization:'json',reliable:false});
       hostConn.on('open',()=>{timer=setInterval(()=>{if(hostConn.open)try{hostConn.send({p:Object.assign({},mine)})}catch(e){}},60)});
-      hostConn.on('data',d=>{if(d&&d.s&&typeof d.s==='object')deliver(d.s)});
+      hostConn.on('data',d=>{if(d&&d.s&&typeof d.s==='object'){lastHostMsg=Date.now();deliver(d.s)}});
       const lost=()=>{net('Partita persa, riprovo…');setTimeout(host,800+Math.random()*2500)};hostConn.on('close',lost);hostConn.on('error',lost)});
     peer.on('error',e=>{if(e.type==='peer-unavailable')setTimeout(host,500+Math.random()*1500);else{net('Rete non disponibile, riprovo…');setTimeout(host,2500+Math.random()*2000)}})}
+  setInterval(()=>{if(!isHost&&hostConn&&Date.now()-lastHostMsg>6000){lastHostMsg=Date.now();host()}},2000);
   host();
   return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>up,peers:()=>[]};
 }
@@ -760,8 +807,8 @@ function events(){ // colpi e eliminazioni dagli altri
 let sayT=0;function say(t){$('msg').textContent=t;$('msg').hidden=false;sayT=2}
 let gameCode='';
 const inviteUrl=()=>{const u=location.href.split('#')[0];return u+'#partita='+encodeURIComponent(gameCode||'gattinara')+'&mappa='+(mapId==='torre'?'torre':'piazza')};
-function fillPlayers(){const ps=[{n:(nick||'Tu')+' (tu)',c:color,k:me.k,d:me.d,dead:me.dead>0,host:myPeer&&myPeer.startsWith('tabina-curnagiun-')}];
-  for(const p of others()){const s=p.presence;ps.push({n:String(s.n||'Amico').slice(0,14),c:okCol(s.c),k:+s.k||0,d:+s.d||0,dead:!!s.dead,host:String(p.peer).startsWith('tabina-curnagiun-')})}
+function fillPlayers(){const ps=[{n:(nick||'Tu')+' (tu)',c:color,k:me.k,d:me.d,dead:me.dead>0,host:false}];
+  for(const p of others()){const s=p.presence;ps.push({n:String(s.n||'Amico').slice(0,14),c:okCol(s.c),k:+s.k||0,d:+s.d||0,dead:!!s.dead,host:false})}
   const ul=$('plList');ul.textContent='';
   for(const r of ps){const li=document.createElement('li'),dot=document.createElement('i'),mid=document.createElement('span'),sc=document.createElement('b'),st=document.createElement('small');
     dot.style.background=r.c;mid.textContent=r.n;st.textContent=(r.host?'Padrone di casa · ':'')+(r.dead?'a terra':'in gioco');mid.append(st);sc.textContent=r.k+' / '+r.d;li.append(dot,mid,sc);ul.append(li)}
@@ -850,7 +897,7 @@ requestAnimationFrame(loop);
 function goFull(){if(IN_CLAUDE)return;const d=document.documentElement,f=d.requestFullscreen||d.webkitRequestFullscreen;if(f&&!document.fullscreenElement)try{const r=f.call(d,{navigationUI:'hide'});if(r&&r.catch)r.catch(()=>{})}catch(e){}}
 function startGame(id){goFull();nick=($('nick').value.trim()||'Anonimo').slice(0,14);const code=($('code').value.trim()||'gattinara');try{localStorage.setItem('gp_nick',nick);localStorage.setItem('gp_col',color);localStorage.setItem('gp_code',code)}catch(e){}
   gameCode=code;if(!IN_CLAUDE)try{history.replaceState(null,'','#partita='+encodeURIComponent(code)+'&mappa='+(id==='torre'?'torre':'piazza'))}catch(e){}
-  if(!IN_CLAUDE){peerRoom(id+'-'+code).then(connectRoom).catch(()=>{$('net').textContent='Multiplayer non disponibile'})}
+  if(!IN_CLAUDE){(FIREBASE?fbRoom(id+'-'+code):hybridRoom(id+'-'+code)).then(connectRoom).catch(()=>{$('net').textContent='Multiplayer non disponibile'})}
   loadMap(id).then(()=>{
   $('start').hidden=true;playing=true;board();}).catch(()=>{$('sub').textContent='Mappa non caricata';$('play').disabled=$('play2').disabled=false});
   pop(.0001)}
