@@ -648,6 +648,7 @@ fb.addEventListener('pointermove',e=>{if(!firing)return;me.yaw-=(e.clientX-fl.lx
 fb.addEventListener('pointerup',()=>{firing=false});fb.addEventListener('pointercancel',()=>{firing=false});
 for(const el of[$('fire'),$('jump'),$('pick'),cv]){el.addEventListener('touchend',e=>{e.preventDefault()},{passive:false});el.addEventListener('dblclick',e=>e.preventDefault())}
 document.addEventListener('gesturestart',e=>e.preventDefault());
+const wakeAudio=()=>{try{if(voice.ac&&voice.ac.state!=='running')voice.ac.resume()}catch(e){}};document.addEventListener('touchstart',wakeAudio,{passive:true});document.addEventListener('click',wakeAudio);
 document.addEventListener('touchend',e=>{if(playing&&!e.target.closest('.ov,button,input,a'))e.preventDefault()},{passive:false});
 const jb=$('jump');let lastT=0;
 const tap=(el,fn)=>{el.addEventListener('touchstart',e=>{e.preventDefault();lastT=performance.now();fn()},{passive:false});
@@ -727,10 +728,11 @@ function voiceRelayCapture(st){const ac=voiceAudio(),src=ac.createMediaStreamSou
   proc.onaudioprocess=ev=>{if(!voice.talking||!voice.relayOut)return;const d=ev.inputBuffer.getChannelData(0);let e=0;for(let i=0;i<d.length;i++)e+=d[i]*d[i];const rms=Math.sqrt(e/d.length);
     if(rms>.012)hang=10;else if(hang>0)hang--;if(hang<=0){acc=[];return}
     for(let p=frac;p<d.length;p+=ratio){acc.push(MU.enc(d[p|0]))}frac=(frac+Math.ceil((d.length-frac)/ratio)*ratio)-d.length;
-    while(acc.length>=800){const out=new Uint8Array(802);out[0]=seq&255;out[1]=(seq>>8)&255;seq++;out.set(acc.splice(0,800),2);voice.relayOut(out)}}}
-voice.play={};
-function voiceRelayIn(pid,buf){if(!voice.ac||voice.ac.state!=='running')return;
-  const peer=others().find(p=>p.peer===pid);if(!peer)return;const rid=peer.presence.rid;const dc=rid&&voice.calls.get(rid);if(dc&&dc.gain)return; // c'è già l'audio diretto
+    while(acc.length>=800){const out=new Uint8Array(802);out[0]=seq&255;out[1]=(seq>>8)&255;seq++;out.set(acc.splice(0,800),2);voice.relayOut(out);voice.tx++}}}
+voice.play={};voice.rx={};voice.tx=0;
+function directOK(rid){const v=rid&&voice.calls.get(rid);if(!v||!v.gain)return false;const pc=v.call&&v.call.peerConnection;return !!pc&&(pc.iceConnectionState==='connected'||pc.iceConnectionState==='completed')}
+function voiceRelayIn(pid,buf){if(!voice.ac)return;if(voice.ac.state!=='running'){try{voice.ac.resume()}catch(e){}return}
+  const peer=others().find(p=>p.peer===pid);if(!peer)return;voice.rx[pid]=performance.now();if(directOK(peer.presence.rid))return; // c'è già l'audio diretto funzionante
   const b=buf instanceof Uint8Array?buf:new Uint8Array(buf);if(b.length<10)return;const n=b.length-2,up=3,ac=voice.ac;
   const ab=ac.createBuffer(1,n*up,24000),ch=ab.getChannelData(0);let prev=0;for(let i=0;i<n;i++){const v=MU.dec[b[i+2]];for(let k=0;k<up;k++)ch[i*up+k]=prev+(v-prev)*(k+1)/up;prev=v}
   let st=voice.play[pid];if(!st){const g=ac.createGain();g.connect(ac.destination);st=voice.play[pid]={t:0,g}}
@@ -861,11 +863,11 @@ function events(){ // colpi e eliminazioni dagli altri
 let sayT=0;function say(t){$('msg').textContent=t;$('msg').hidden=false;sayT=2}
 let gameCode='';
 const inviteUrl=()=>{const u=location.href.split('#')[0];return u+'#partita='+encodeURIComponent(gameCode||'gattinara')+'&mappa='+(mapId==='torre'?'torre':'piazza')};
-function fillPlayers(){const ps=[{n:(nick||'Tu')+' (tu)',c:color,k:me.k,d:me.d,dead:me.dead>0,host:false}];
-  for(const p of others()){const s=p.presence;ps.push({n:String(s.n||'Amico').slice(0,14),c:okCol(s.c),k:+s.k||0,d:+s.d||0,dead:!!s.dead,host:false,tk:!!s.tk,v:!!(s.rid&&voice.calls.get(s.rid)&&voice.calls.get(s.rid).gain)})}
+function fillPlayers(){const ps=[{n:(nick||'Tu')+' (tu)',c:color,k:me.k,d:me.d,dead:me.dead>0,host:false,v:!voice.mic?'microfono spento':('audio '+(voice.ac?voice.ac.state:'-')+' · pacchetti inviati '+voice.tx)}];
+  for(const p of others()){const s=p.presence;ps.push({n:String(s.n||'Amico').slice(0,14),c:okCol(s.c),k:+s.k||0,d:+s.d||0,dead:!!s.dead,host:false,tk:!!s.tk,v:directOK(s.rid)?'voce diretta':(voice.rx[p.peer]&&performance.now()-voice.rx[p.peer]<15000)?'voce via server':'nessuna voce ricevuta'})}
   const ul=$('plList');ul.textContent='';
   for(const r of ps){const li=document.createElement('li'),dot=document.createElement('i'),mid=document.createElement('span'),sc=document.createElement('b'),st=document.createElement('small');
-    dot.style.background=r.c;mid.textContent=r.n;st.textContent=(r.dead?'a terra':'in gioco')+(r.tk?' · sta parlando':'')+(r.v===false?' · voce non collegata':r.v?' · voce ok':'');mid.append(st);sc.textContent=r.k+' / '+r.d;li.append(dot,mid,sc);ul.append(li)}
+    dot.style.background=r.c;mid.textContent=r.n;st.textContent=(r.dead?'a terra':'in gioco')+(r.tk?' · sta parlando':'')+(r.v?' · '+r.v:'');mid.append(st);sc.textContent=r.k+' / '+r.d;li.append(dot,mid,sc);ul.append(li)}
   const mn=mapId==='torre'?'collina della Torre':'piazza Italia';
   $('plInfo').textContent=IN_CLAUDE?(ps.length+' in partita su '+mn+'. Per invitare qualcuno usa il pulsante di condivisione di questa pagina su Claude.'):(ps.length+' in partita "'+(gameCode||'gattinara')+'" su '+mn+'. Punti: eliminazioni / volte a terra.');
   $('invBox').hidden=IN_CLAUDE;$('plN').textContent=ps.length}
