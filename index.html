@@ -47,6 +47,8 @@ button,input{font:inherit;color:inherit}
 .hp i{display:block;height:100%;background:#7be36a;transition:width .15s}
 .fire{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(60px,calc(env(safe-area-inset-bottom) + 44px));width:96px;height:96px;border-radius:50%;border:3px solid #fff8;background:rgba(196,64,30,.9);color:#fff;font-family:"Archivo Black",sans-serif;font-size:15px;touch-action:none}
 .fire:focus-visible{outline:3px solid #fff}
+.talk{position:fixed;right:max(126px,calc(env(safe-area-inset-right) + 126px));bottom:max(116px,calc(env(safe-area-inset-bottom) + 100px));width:64px;height:64px;border-radius:50%;border:3px solid #fff8;background:rgba(40,70,46,.75);color:#fff;font-family:"Archivo Black",sans-serif;font-size:11px;touch-action:none}
+.talk.on{background:#3fae5a;box-shadow:0 0 0 6px #3fae5a55}.talk[hidden]{display:none}
 .jump{position:fixed;right:max(126px,calc(env(safe-area-inset-right) + 126px));bottom:max(36px,calc(env(safe-area-inset-bottom) + 20px));width:70px;height:70px;border-radius:50%;border:3px solid #fff8;background:rgba(40,40,46,.7);color:#fff;font-family:"Archivo Black",sans-serif;font-size:12px;touch-action:none}
 .pick{position:fixed;left:50%;transform:translateX(-50%);bottom:max(190px,calc(env(safe-area-inset-bottom) + 176px));min-width:150px;min-height:54px;white-space:nowrap;border-radius:14px;border:2px solid #fff;background:#ffd84d;color:#231c08;font-family:"Archivo Black",sans-serif;font-size:16px;touch-action:none;padding:0 16px}
 .pick[hidden]{display:none}
@@ -88,6 +90,7 @@ button,input{font:inherit;color:inherit}
 <div class="hint" id="hint">Pollice sinistro: cammina · destro: guarda</div>
 <button class="fire" id="fire" aria-label="Spara">SPARA</button>
 <button class="jump" id="jump" aria-label="Salta">SALTA</button>
+<button class="talk" id="talk" aria-label="Tieni premuto per parlare" hidden>PARLA</button>
 <button class="pick" id="pick" hidden>PRENDI</button>
 <div class="ammo" id="ammo"><b id="ammoN">50</b><span>colpi</span></div>
 
@@ -120,7 +123,7 @@ button,input{font:inherit;color:inherit}
     <div class="sw" id="sw"></div>
     <button class="go" id="play">Gioca in piazza Italia</button>
     <button class="go" id="play2" style="background:#3d5a2a;color:#ffe9a8">Gioca sulla collina della Torre</button>
-    <small>Telefono: pollice sinistro per camminare, destro per guardare, tasto rosso per sparare (tienilo premuto e trascina per mirare mentre spari), SALTA anche due volte in aria. Hai 50 colpi: le casse verdi di munizioni danno +10 colpi, quelle bianche con la croce +25 salute. Computer: clic per bloccare il mouse, WASD per muoverti, Shift per scattare, spazio per saltare, E per raccogliere, clic per sparare, Esc per liberare il mouse. Le altezze delle case sono stimate: la mappa non le riporta. Dati mappa © OpenStreetMap contributors.</small>
+    <small>Telefono: pollice sinistro per camminare, destro per guardare, tasto rosso per sparare (tienilo premuto e trascina per mirare mentre spari), SALTA anche due volte in aria, tieni premuto PARLA per parlare con gli altri (chi è vicino si sente più forte). Hai 50 colpi: le casse verdi di munizioni danno +10 colpi, quelle bianche con la croce +25 salute. Computer: clic per bloccare il mouse, WASD per muoverti, Shift per scattare, spazio per saltare, E per raccogliere, T (tenuto premuto) per parlare, clic per sparare, Esc per liberare il mouse. Le altezze delle case sono stimate: la mappa non le riporta. Dati mappa © OpenStreetMap contributors.</small>
   </div>
 </div>
 
@@ -698,6 +701,30 @@ async function fbRoom(code){
   setInterval(()=>{dirty=true;const now=Date.now();for(const k in state)if(k!==myId&&state[k].ts&&now-state[k].ts>30000){delete state[k]}deliver()},5000); // tiene vivo e pulisce i fantasmi
   return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}deliver();return Promise.resolve()},onPeers(f){cbs.push(f);setTimeout(deliver,0);return()=>{}},connected:()=>up,peers:()=>[]};
 }
+/* ---------- voce: premi e parla, audio diretto tra telefoni, volume in base alla distanza ---------- */
+const voice={rid:null,peer:null,ac:null,dest:null,micGain:null,mic:null,talking:false,calls:new Map()};
+function voiceAudio(){if(!voice.ac){const C=window.AudioContext||window.webkitAudioContext;voice.ac=new C();voice.dest=voice.ac.createMediaStreamDestination();voice.micGain=voice.ac.createGain();voice.micGain.gain.value=0;voice.micGain.connect(voice.dest)}
+  if(voice.ac.state==='suspended')voice.ac.resume();return voice.ac}
+function voiceAttach(peer,id){voice.peer=peer;voice.rid=id;voice.calls.forEach(c=>{try{c.call.close()}catch(e){}});voice.calls.clear();
+  peer.on('call',call=>{voiceAudio();call.answer(voice.dest.stream);voiceWire(call.peer,call)})}
+function voiceWire(rid,call){const v={call,gain:null,el:null};voice.calls.set(rid,v);
+  call.on('stream',rs=>{const ac=voiceAudio();const el=new Audio();el.srcObject=rs;el.muted=true;el.play().catch(()=>{});v.el=el;
+    const src=ac.createMediaStreamSource(rs),g=ac.createGain();g.gain.value=1;src.connect(g);g.connect(ac.destination);v.gain=g});
+  const end=()=>{if(voice.calls.get(rid)===v)voice.calls.delete(rid);try{v.el&&v.el.pause()}catch(e){}};call.on('close',end);call.on('error',end)}
+async function voiceMic(){if(voice.mic)return true;try{voiceAudio();const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  voice.mic=st;voice.ac.createMediaStreamSource(st).connect(voice.micGain);return true}catch(e){say('Microfono non disponibile');return false}}
+function voiceTick(){if(!voice.peer||!voice.rid||voice.peer.destroyed)return;
+  const nowRids=new Set();for(const p of others()){const s=p.presence,rid=s.rid;if(!rid||typeof rid!=='string')continue;nowRids.add(rid);
+    const v=voice.calls.get(rid);
+    if(!v&&voice.rid<rid){voiceAudio();try{const call=voice.peer.call(rid,voice.dest.stream);if(call)voiceWire(rid,call)}catch(e){}}
+    const vv=voice.calls.get(rid);if(vv&&vv.gain){const d=Math.hypot((+s.x||0)-me.x,(+s.z||0)-me.z);vv.gain.gain.value=d<8?1:Math.max(.18,1-(d-8)/70)}}
+  for(const[rid,v]of voice.calls)if(!nowRids.has(rid)){try{v.call.close()}catch(e){}voice.calls.delete(rid)}}
+setInterval(voiceTick,1500);
+{const tb=$('talk');let pressed=false;const on=async e=>{e.preventDefault();pressed=true;tb.classList.add('on');if(!(await voiceMic())||!pressed){if(!pressed)tb.classList.remove('on');return}voice.talking=true;voice.micGain.gain.value=1;tb.classList.add('on')};
+ const off=e=>{e&&e.preventDefault();pressed=false;voice.talking=false;if(voice.micGain)voice.micGain.gain.value=0;tb.classList.remove('on')};
+ tb.addEventListener('touchstart',on,{passive:false});tb.addEventListener('touchend',off,{passive:false});tb.addEventListener('touchcancel',off);
+ tb.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')on(e)});tb.addEventListener('pointerup',e=>{if(e.pointerType!=='touch')off(e)});tb.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch'&&voice.talking)off(e)});
+ addEventListener('keydown',e=>{if(e.code==='KeyT'&&!e.repeat&&e.target.tagName!=='INPUT')on(e)});addEventListener('keyup',e=>{if(e.code==='KeyT')off(e)})}
 /* ---------- secondo canale: relay pubblico MQTT (passa da un server, funziona anche dove il collegamento diretto è bloccato) ---------- */
 async function mqttRoom(code){
   if(!window.mqtt){try{await loadScript('mqtt.min.js')}catch(e){await loadScript('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js')}}
@@ -722,7 +749,7 @@ async function hybridRoom(code){
       const q=+pr.q||0;if(stamp[id]===undefined||q>stamp[id]||q<stamp[id]-1000){stamp[id]=q;got[id]=pr;recv[id]=Date.now()}}emit()};
   for(const mk of[peerRoom,mqttRoom]){mk(code).then(r=>{chans.push(r);r.onPeers(take);r.presence(Object.assign({},mine))}).catch(()=>{})}
   setInterval(()=>{net();emit()},1000);
-  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}mine.pid=pid;mine.q=++seq;for(const c of chans)c.presence(Object.assign({},mine));return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>chans.some(c=>c.connected()),peers:()=>[]}}
+  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}mine.pid=pid;mine.q=++seq;if(voice.rid)mine.rid=voice.rid;mine.tk=voice.talking?1:0;for(const c of chans)c.presence(Object.assign({},mine));return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>chans.some(c=>c.connected()),peers:()=>[]}}
 /* ---------- canale diretto tra telefoni (PeerJS) ---------- */
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 async function peerRoom(code){
@@ -735,13 +762,13 @@ async function peerRoom(code){
     for(const f of cbs)f({peers:list});const n=list.length-1;net(isHost?(n?'Padrone di casa':'In attesa di amici'):'Collegato')};
   const reset=()=>{clearInterval(timer);conns.forEach(c=>{try{c.close()}catch(e){}});conns=new Set();if(peer){try{peer.destroy()}catch(e){}}peer=null;hostConn=null;isHost=false;state={}};
   const OPT={debug:0,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:global.stun.twilio.com:3478'}]}};let lastHostMsg=0;
-  function host(){reset();net('Connessione…');peer=new Peer(HOST,OPT);
+  function host(){reset();net('Connessione…');peer=new Peer(HOST,OPT);peer.on('open',id=>voiceAttach(peer,id));
     peer.on('open',id=>{myId=id;isHost=true;up=true;timer=setInterval(()=>{const nw=Date.now();for(const k in state)if(k!==myId&&seenC[k]&&nw-seenC[k]>8000){delete state[k];delete seenC[k]}state[myId]=Object.assign({},mine);const msg={s:state};conns.forEach(c=>{if(c.open)try{c.send(msg)}catch(e){}});deliver(state)},60)});
     peer.on('connection',c=>{c.on('open',()=>conns.add(c));c.on('data',d=>{if(d&&typeof d==='object'&&d.p&&typeof d.p==='object'){state[c.peer]=d.p;seenC[c.peer]=Date.now()}});
       const bye=()=>{conns.delete(c);delete state[c.peer]};c.on('close',bye);c.on('error',bye)});
     peer.on('error',e=>{if(e.type==='unavailable-id')join();else{net('Rete non disponibile, riprovo…');setTimeout(host,2500+Math.random()*2000)}});
     peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}})}
-  function join(){reset();net('Connessione…');peer=new Peer(OPT);lastHostMsg=Date.now();
+  function join(){reset();net('Connessione…');peer=new Peer(OPT);peer.on('open',id=>voiceAttach(peer,id));lastHostMsg=Date.now();
     peer.on('open',id=>{myId=id;up=true;hostConn=peer.connect(HOST,{serialization:'json',reliable:false});
       hostConn.on('open',()=>{timer=setInterval(()=>{if(hostConn.open)try{hostConn.send({p:Object.assign({},mine)})}catch(e){}},60)});
       hostConn.on('data',d=>{if(d&&d.s&&typeof d.s==='object'){lastHostMsg=Date.now();deliver(d.s)}});
@@ -783,7 +810,7 @@ function makeSoldier(c){const g=new THREE.Group(),L=col=>new THREE.MeshLambertMa
   const mag=box(.045,.15,.06,gunM);mag.position.set(0,-.1,-.08);mag.rotation.x=.2;rifle.add(mag);const stk=box(.05,.1,.2,gunM);stk.position.set(0,-.02,.36);rifle.add(stk);
   g.traverse(o=>{if(o.isMesh){o.castShadow=true}});
   return{g,uni,dark,parts,phase:0}}
-function avatar(p){let a=avatars.get(p.peer);const s=p.presence,c=okCol(s.c),n=String(s.n||'Amico').slice(0,14);
+function avatar(p){let a=avatars.get(p.peer);const s=p.presence,c=okCol(s.c),n=String(s.n||'Amico').slice(0,14)+(s.tk?' · parla':'');
   if(!a){const sol=makeSoldier(c);a=Object.assign(sol,{x:+s.x,z:+s.z,yaw:+s.yaw||0,key:'',px:+s.x,pz:+s.z,fall:0});scene.add(a.g);avatars.set(p.peer,a)}
   const key=n+c;if(a.key!==key){if(a.label)a.g.remove(a.label);a.label=nameSprite(n,c);a.label.position.y=2.15;a.g.add(a.label);a.uni.color.set(c);a.dark.color.set(new THREE.Color(c).multiplyScalar(.6));a.key=key}
   return a}
@@ -808,10 +835,10 @@ let sayT=0;function say(t){$('msg').textContent=t;$('msg').hidden=false;sayT=2}
 let gameCode='';
 const inviteUrl=()=>{const u=location.href.split('#')[0];return u+'#partita='+encodeURIComponent(gameCode||'gattinara')+'&mappa='+(mapId==='torre'?'torre':'piazza')};
 function fillPlayers(){const ps=[{n:(nick||'Tu')+' (tu)',c:color,k:me.k,d:me.d,dead:me.dead>0,host:false}];
-  for(const p of others()){const s=p.presence;ps.push({n:String(s.n||'Amico').slice(0,14),c:okCol(s.c),k:+s.k||0,d:+s.d||0,dead:!!s.dead,host:false})}
+  for(const p of others()){const s=p.presence;ps.push({n:String(s.n||'Amico').slice(0,14),c:okCol(s.c),k:+s.k||0,d:+s.d||0,dead:!!s.dead,host:false,tk:!!s.tk,v:!!(s.rid&&voice.calls.get(s.rid)&&voice.calls.get(s.rid).gain)})}
   const ul=$('plList');ul.textContent='';
   for(const r of ps){const li=document.createElement('li'),dot=document.createElement('i'),mid=document.createElement('span'),sc=document.createElement('b'),st=document.createElement('small');
-    dot.style.background=r.c;mid.textContent=r.n;st.textContent=(r.host?'Padrone di casa · ':'')+(r.dead?'a terra':'in gioco');mid.append(st);sc.textContent=r.k+' / '+r.d;li.append(dot,mid,sc);ul.append(li)}
+    dot.style.background=r.c;mid.textContent=r.n;st.textContent=(r.dead?'a terra':'in gioco')+(r.tk?' · sta parlando':'')+(r.v===false?' · voce non collegata':r.v?' · voce ok':'');mid.append(st);sc.textContent=r.k+' / '+r.d;li.append(dot,mid,sc);ul.append(li)}
   const mn=mapId==='torre'?'collina della Torre':'piazza Italia';
   $('plInfo').textContent=IN_CLAUDE?(ps.length+' in partita su '+mn+'. Per invitare qualcuno usa il pulsante di condivisione di questa pagina su Claude.'):(ps.length+' in partita "'+(gameCode||'gattinara')+'" su '+mn+'. Punti: eliminazioni / volte a terra.');
   $('invBox').hidden=IN_CLAUDE;$('plN').textContent=ps.length}
@@ -897,7 +924,7 @@ requestAnimationFrame(loop);
 function goFull(){if(IN_CLAUDE)return;const d=document.documentElement,f=d.requestFullscreen||d.webkitRequestFullscreen;if(f&&!document.fullscreenElement)try{const r=f.call(d,{navigationUI:'hide'});if(r&&r.catch)r.catch(()=>{})}catch(e){}}
 function startGame(id){goFull();nick=($('nick').value.trim()||'Anonimo').slice(0,14);const code=($('code').value.trim()||'gattinara');try{localStorage.setItem('gp_nick',nick);localStorage.setItem('gp_col',color);localStorage.setItem('gp_code',code)}catch(e){}
   gameCode=code;if(!IN_CLAUDE)try{history.replaceState(null,'','#partita='+encodeURIComponent(code)+'&mappa='+(id==='torre'?'torre':'piazza'))}catch(e){}
-  if(!IN_CLAUDE){(FIREBASE?fbRoom(id+'-'+code):hybridRoom(id+'-'+code)).then(connectRoom).catch(()=>{$('net').textContent='Multiplayer non disponibile'})}
+  if(!IN_CLAUDE){$('talk').hidden=false;try{voiceAudio()}catch(e){}(FIREBASE?fbRoom(id+'-'+code):hybridRoom(id+'-'+code)).then(connectRoom).catch(()=>{$('net').textContent='Multiplayer non disponibile'})}
   loadMap(id).then(()=>{
   $('start').hidden=true;playing=true;board();}).catch(()=>{$('sub').textContent='Mappa non caricata';$('play').disabled=$('play2').disabled=false});
   pop(.0001)}
