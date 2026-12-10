@@ -706,25 +706,30 @@ const voice={rid:null,peer:null,ac:null,dest:null,micGain:null,mic:null,talking:
 function voiceAudio(){if(!voice.ac){const C=window.AudioContext||window.webkitAudioContext;voice.ac=new C();voice.dest=voice.ac.createMediaStreamDestination();voice.micGain=voice.ac.createGain();voice.micGain.gain.value=0;voice.micGain.connect(voice.dest)}
   if(voice.ac.state==='suspended')voice.ac.resume();return voice.ac}
 function voiceAttach(peer,id){voice.peer=peer;voice.rid=id;voice.calls.forEach(c=>{try{c.call.close()}catch(e){}});voice.calls.clear();
-  peer.on('call',call=>{voiceAudio();call.answer(voice.dest.stream);voiceWire(call.peer,call)})}
+  peer.on('call',call=>{voiceAudio();call.answer(voice.direct||voice.dest.stream);voiceWire(call.peer,call)})}
 function voiceWire(rid,call){const v={call,gain:null,el:null};voice.calls.set(rid,v);
   call.on('stream',rs=>{const ac=voiceAudio();const el=new Audio();el.srcObject=rs;el.muted=true;el.play().catch(()=>{});v.el=el;
     const src=ac.createMediaStreamSource(rs),g=ac.createGain();g.gain.value=1;src.connect(g);g.connect(ac.destination);v.gain=g});
   const end=()=>{if(voice.calls.get(rid)===v)voice.calls.delete(rid);try{v.el&&v.el.pause()}catch(e){}};call.on('close',end);call.on('error',end)}
-async function voiceMic(){if(voice.mic)return true;try{voiceAudio();const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  voice.mic=st;voice.ac.createMediaStreamSource(st).connect(voice.micGain);return true}catch(e){say('Microfono non disponibile');return false}}
+async function voiceMic(){if(voice.mic)return true;
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('Questo browser non dà il microfono: apri il link in Safari o Chrome');voiceWhy('browser');return false}
+  let st;try{try{st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e1){if(e1&&e1.name==='NotAllowedError')throw e1;st=await navigator.mediaDevices.getUserMedia({audio:true})}}
+  catch(e){const n=e&&e.name||'';voiceWhy(n);say(n==='NotAllowedError'||n==='SecurityError'?'Permesso microfono negato: riattivalo nelle impostazioni':n==='NotFoundError'?'Nessun microfono trovato':n==='NotReadableError'?'Il microfono è usato da un\'altra app':'Microfono non disponibile ('+(n||'errore')+')');return false}
+  voice.mic=st;try{voiceAudio();voice.ac.createMediaStreamSource(st).connect(voice.micGain)}catch(e){ // ripiego: il microfono va diretto nelle chiamate
+    voice.direct=st}return true}
+function voiceWhy(n){voice.err=n}
 function voiceTick(){if(!voice.peer||!voice.rid||voice.peer.destroyed)return;
   const nowRids=new Set();for(const p of others()){const s=p.presence,rid=s.rid;if(!rid||typeof rid!=='string')continue;nowRids.add(rid);
     const v=voice.calls.get(rid);
-    if(!v&&voice.rid<rid){voiceAudio();try{const call=voice.peer.call(rid,voice.dest.stream);if(call)voiceWire(rid,call)}catch(e){}}
+    if(!v&&voice.rid<rid){voiceAudio();try{const call=voice.peer.call(rid,voice.direct||voice.dest.stream);if(call)voiceWire(rid,call)}catch(e){}}
     const vv=voice.calls.get(rid);if(vv&&vv.gain){const d=Math.hypot((+s.x||0)-me.x,(+s.z||0)-me.z);vv.gain.gain.value=d<8?1:Math.max(.18,1-(d-8)/70)}}
   for(const[rid,v]of voice.calls)if(!nowRids.has(rid)){try{v.call.close()}catch(e){}voice.calls.delete(rid)}}
 setInterval(voiceTick,1500);
 {const tb=$('talk');let busy=false;
  const setUI=()=>{tb.classList.toggle('on',voice.talking);tb.textContent=voice.talking?'MIC ON':'MIC OFF'};
  const toggle=async e=>{if(e)e.preventDefault();if(busy)return;
-   if(voice.talking){voice.talking=false;if(voice.micGain)voice.micGain.gain.value=0;setUI();return}
-   busy=true;const ok=await voiceMic();busy=false;if(!ok)return;voice.talking=true;voice.micGain.gain.value=1;setUI();say('Microfono acceso: ti sentono tutti')};
+   if(voice.talking){voice.talking=false;if(voice.micGain)voice.micGain.gain.value=0;if(voice.direct)voice.direct.getAudioTracks().forEach(t=>t.enabled=false);setUI();return}
+   busy=true;const ok=await voiceMic();busy=false;if(!ok)return;voice.talking=true;voice.micGain.gain.value=1;if(voice.direct)voice.direct.getAudioTracks().forEach(t=>t.enabled=true);setUI();say('Microfono acceso: ti sentono tutti')};
  let lt=0;tb.addEventListener('touchstart',e=>{lt=performance.now();toggle(e)},{passive:false});
  tb.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||performance.now()-lt<600)return;toggle(e)});
  addEventListener('keydown',e=>{if(e.code==='KeyT'&&!e.repeat&&e.target.tagName!=='INPUT')toggle(e)});setUI()}
