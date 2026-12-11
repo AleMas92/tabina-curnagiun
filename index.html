@@ -1061,7 +1061,16 @@ function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;
   requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
 function goFull(){if(IN_CLAUDE)return;const d=document.documentElement,f=d.requestFullscreen||d.webkitRequestFullscreen;if(f&&!document.fullscreenElement)try{const r=f.call(d,{navigationUI:'hide'});if(r&&r.catch)r.catch(()=>{})}catch(e){}}
-function startGame(id){goFull();nick=($('nick').value.trim()||'Anonimo').slice(0,14);const code=($('code').value.trim()||'gattinara');try{localStorage.setItem('gp_nick',nick);localStorage.setItem('gp_col',color);localStorage.setItem('gp_code',code)}catch(e){}
+// iPhone, app sulla schermata Home: dopo la tastiera (nome, codice) WebKit lascia la pagina spostata
+// e i tocchi arrivano qualche pixel più in basso del disegno. Rimettiamo tutto a posto e facciamo rimisurare la pagina.
+function fixViewport(){const ae=document.activeElement;if(ae&&ae.tagName==='INPUT')ae.blur();
+  const go=()=>{window.scrollTo(0,0);document.documentElement.scrollTop=0;document.body.scrollTop=0;const b=document.body;b.style.display='none';void b.offsetHeight;b.style.display='';window.scrollTo(0,0)};
+  setTimeout(go,150);setTimeout(go,600)}
+for(const id of['nick','code'])$(id).addEventListener('blur',()=>setTimeout(()=>{window.scrollTo(0,0)},60));
+addEventListener('orientationchange',()=>setTimeout(fixViewport,250));
+if(window.visualViewport)visualViewport.addEventListener('resize',()=>{if(scrollY||visualViewport.offsetTop)window.scrollTo(0,0)});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)fixViewport()});
+function startGame(id){fixViewport();goFull();nick=($('nick').value.trim()||'Anonimo').slice(0,14);const code=($('code').value.trim()||'gattinara');try{localStorage.setItem('gp_nick',nick);localStorage.setItem('gp_col',color);localStorage.setItem('gp_code',code)}catch(e){}
   gameCode=code;if(!IN_CLAUDE)try{history.replaceState(null,'','#partita='+encodeURIComponent(code)+'&mappa='+(id==='torre'?'torre':'piazza'))}catch(e){}
   if(!IN_CLAUDE){$('talk').hidden=false;try{voiceAudio()}catch(e){}(FIREBASE?fbRoom(id+'-'+code):hybridRoom(id+'-'+code)).then(connectRoom).catch(()=>{$('net').textContent='Multiplayer non disponibile'})}
   loadMap(id).then(()=>{
