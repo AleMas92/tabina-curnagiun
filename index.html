@@ -27,6 +27,7 @@ button,input{font:inherit;color:inherit}
 </head>
 <body>
 <style>
+.fire,.jump,.gren{pointer-events:none;transition:transform .06s,filter .06s}.fire.on,.jump.on,.gren.on{transform:scale(.9);filter:brightness(1.35)}
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .hud{position:fixed;top:max(10px,env(safe-area-inset-top));left:10px;right:10px;display:flex;gap:8px;align-items:flex-start;pointer-events:none}
 .tag{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 11px;font-size:13px;line-height:1.3;white-space:nowrap}
@@ -51,7 +52,7 @@ button,input{font:inherit;color:inherit}
 .fire:focus-visible{outline:3px solid #fff}
 .talk{z-index:5;position:fixed;left:max(10px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 66px);width:46px;height:46px;border-radius:50%;border:2px solid #fff6;background:rgba(120,30,30,.8);color:#fff;font-family:"Archivo Black",sans-serif;font-size:10px;line-height:1.05;touch-action:none;padding:0}
 .talk.on{background:#3fae5a;box-shadow:0 0 0 6px #3fae5a55}.talk[hidden]{display:none}
-.jump{position:fixed;right:max(126px,calc(env(safe-area-inset-right) + 126px));bottom:max(36px,calc(env(safe-area-inset-bottom) + 20px));width:70px;height:70px;border-radius:50%;border:3px solid #fff8;background:rgba(40,40,46,.7);color:#fff;font-family:"Archivo Black",sans-serif;font-size:12px;touch-action:none}
+.jump{position:fixed;right:max(146px,calc(env(safe-area-inset-right) + 146px));bottom:max(26px,calc(env(safe-area-inset-bottom) + 12px));width:80px;height:80px;border-radius:50%;border:3px solid #fff8;background:rgba(40,40,46,.7);color:#fff;font-family:"Archivo Black",sans-serif;font-size:12px;touch-action:none}
 .pick{position:fixed;left:50%;transform:translateX(-50%);bottom:max(190px,calc(env(safe-area-inset-bottom) + 176px));min-width:150px;min-height:54px;white-space:nowrap;border-radius:14px;border:2px solid #fff;background:#ffd84d;color:#231c08;font-family:"Archivo Black",sans-serif;font-size:16px;touch-action:none;padding:0 16px}
 .pick[hidden]{display:none}
 .ammo{position:fixed;left:50%;transform:translateX(calc(-50% + min(140px,26vw)));bottom:max(8px,env(safe-area-inset-bottom));pointer-events:none;text-align:center;line-height:1;text-shadow:0 1px 3px #000}
@@ -682,7 +683,16 @@ const keys={};let firing=false,locked=false;
 const mv={id:null,ox:0,oy:0,x:0,y:0},lk={id:null,lx:0,ly:0};
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(!keys[e.code]){if(e.code==='Space'){e.preventDefault();jump()}if(e.code==='KeyE')pickUp();if(e.code==='KeyG')myThrow()}keys[e.code]=true});
 addEventListener('keyup',e=>{keys[e.code]=false});
+const CTRL=['fire','jump','gren'],ctT=new Map();
+function hitCtrl(x,y){let best=null,bd=1e9;for(const k of CTRL){const el=$(k);if(!el||el.hidden||el.style.display==='none')continue;const r=el.getBoundingClientRect();if(!r.width)continue;
+  const d=Math.hypot(x-(r.left+r.width/2),y-(r.top+r.height/2));if(d<=r.width/2+6&&d<bd){bd=d;best=k}}return best}
+function ctrlDown(k,t){$(k).classList.add('on');if(k==='fire'){firing=true;ctT.set(t.identifier,{k,lx:t.clientX,ly:t.clientY})}else{ctT.set(t.identifier,{k});if(k==='jump')jump();else myThrow()}}
+document.addEventListener('touchstart',e=>{if(!playing)return;let used=false;for(const t of e.changedTouches){const k=hitCtrl(t.clientX,t.clientY);if(k){used=true;$('hint').style.display='none';ctrlDown(k,t)}}if(used)e.preventDefault()},{passive:false,capture:true});
+document.addEventListener('touchmove',e=>{for(const t of e.changedTouches){const c=ctT.get(t.identifier);if(!c||c.k!=='fire')continue;me.yaw-=(t.clientX-c.lx)*.0065;me.pitch=Math.max(-1.2,Math.min(1.2,me.pitch-(t.clientY-c.ly)*.0065));c.lx=t.clientX;c.ly=t.clientY}},{passive:true,capture:true});
+const ctrlUp=e=>{for(const t of e.changedTouches){const c=ctT.get(t.identifier);if(!c)continue;ctT.delete(t.identifier);if(![...ctT.values()].some(v=>v.k===c.k))$(c.k).classList.remove('on');if(c.k==='fire'&&![...ctT.values()].some(v=>v.k==='fire'))firing=false}};
+document.addEventListener('touchend',ctrlUp,{capture:true});document.addEventListener('touchcancel',ctrlUp,{capture:true});
 cv.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='mouse'&&hitCtrl(e.clientX,e.clientY))return;
   if(e.pointerType==='mouse'){if(!locked){try{const r=cv.requestPointerLock();if(r&&r.catch)r.catch(()=>{})}catch(x){}}else firing=true;return}
   $('hint').style.display='none';
   if(e.clientX<innerWidth*.45&&mv.id===null){mv.id=e.pointerId;mv.ox=e.clientX;mv.oy=e.clientY;mv.x=mv.y=0}
@@ -707,7 +717,7 @@ document.addEventListener('touchend',e=>{if(playing&&!e.target.closest('.ov,butt
 const jb=$('jump');let lastT=0;
 const tap=(el,fn)=>{el.addEventListener('touchstart',e=>{e.preventDefault();lastT=performance.now();fn()},{passive:false});
   el.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'||performance.now()-lastT<500)return;e.preventDefault();fn()})};
-tap(jb,jump);tap($('pick'),pickUp);tap($('gren'),myThrow);$('gren').addEventListener('touchend',e=>e.preventDefault(),{passive:false});
+tap($('pick'),pickUp);
 if(matchMedia('(pointer:fine)').matches&&!('ontouchstart'in window)){$('hint').textContent='Clic per bloccare il mouse · WASD per muoverti';}
 
 /* ---------- audio ---------- */
