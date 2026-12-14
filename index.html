@@ -803,8 +803,9 @@ function tracer(a,b,col){const g=new THREE.BufferGeometry().setFromPoints([a,b])
 let room=null,peers=[],myPeer=null;const avatars=new Map(),seen=new Map();let lastHit=null,lastKo=null;
 function connectRoom(r){if(!r)return;room=r;room.onPeers(ch=>{peers=ch.peers;const mine=peers.find(p=>p.sameTab);if(mine)myPeer=mine.peer;events();board();$('plN').textContent=1+others().length;if(!$('plOv').hidden)fillPlayers()},()=>{room=null})}
 const IN_CLAUDE=!!(window.claude&&window.claude.use);
-const BUILD='b202612141731';let updPending=null;
-function checkUpdate(){if(IN_CLAUDE||!window.fetch)return;fetch(location.pathname+'?vc='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{const m=t&&t.match(/const BUILD='([^']+)'/);if(!m||m[1]===BUILD)return;
+const BUILD='b202612141746';let updPending=null;
+function checkUpdate(){if(IN_CLAUDE||!window.fetch)return;fetch(location.pathname+'?vc='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{const m=t&&t.match(/const BUILD='(b\d{12})'/);if(!m||!(m[1]>BUILD))return; // solo versioni PIÙ NUOVE
+  try{const last=+sessionStorage.getItem('tc-upd')||0;if(Date.now()-last<120000)return;sessionStorage.setItem('tc-upd',Date.now())}catch(e){}
   if(!playing)location.replace(location.pathname+'?v='+m[1]+location.hash);else if(!updPending){updPending=m[1];say('Nuova versione del gioco: si aggiorna a fine partita')}}).catch(()=>{})}
 setTimeout(checkUpdate,1500);setInterval(checkUpdate,180000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
 (async()=>{try{if(!IN_CLAUDE)return;connectRoom(await claude.use('room'))}catch(e){}})();
