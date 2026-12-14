@@ -41,8 +41,11 @@ button,input{font:inherit;color:inherit}
 #feed{position:fixed;top:calc(max(10px,env(safe-area-inset-top)) + 62px);right:10px;display:flex;flex-direction:column;align-items:flex-end;gap:3px;pointer-events:none;z-index:3}
 #feed div{background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:3px 8px;border-radius:7px;transition:opacity .6s}#feed b{color:#ffd24a;font-weight:700}#feed i{color:#ff8a7a;font-style:normal;font-weight:700}
 #protTag{position:fixed;left:50%;top:22%;transform:translateX(-50%);background:rgba(60,150,255,.85);color:#fff;font-family:"Archivo Black",sans-serif;font-size:13px;padding:4px 12px;border-radius:20px;pointer-events:none}
+#endOv[hidden],#protTag[hidden],#scopeOv[hidden]{display:none!important}
 #endOv{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:6;pointer-events:none}.endc{background:#f4efe6;color:#2a2622;border-radius:16px;padding:16px 22px;min-width:240px;max-width:86vw}.endc h2{margin:0 0 8px;font-family:"Archivo Black",sans-serif;font-size:20px}.endc ol{margin:0 0 6px;padding-left:20px;font-size:15px;line-height:1.5}.endc small{opacity:.7}
-#matchTag{text-align:right}#matchTag span{display:block;font-size:12px;opacity:.85;max-width:34vw;overflow:hidden;text-overflow:ellipsis}
+#matchTag{text-align:right}
+.hud>.tag:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;max-width:38vw}.hud>.tag:first-child *{overflow:hidden;text-overflow:ellipsis}
+@media (max-width:640px){.hud{gap:5px}.hud .tag{padding:5px 7px;font-size:11px}.hud .tag b{font-size:13px}.pl b{font-size:14px!important}#board{display:none!important}#matchTag span{max-width:22vw}#feed{top:calc(max(10px,env(safe-area-inset-top)) + 54px)}}#matchTag span{display:block;font-size:12px;opacity:.85;max-width:34vw;overflow:hidden;text-overflow:ellipsis}
 #board{white-space:normal;max-width:46vw}
 #board div{display:flex;justify-content:space-between;gap:10px}
 .pl span{display:block;font-size:12px;opacity:.85}.pl{pointer-events:auto;cursor:pointer;color:var(--ink);text-align:left;min-height:44px}.pl b{font-size:18px}
@@ -798,7 +801,7 @@ function tracer(a,b,col){const g=new THREE.BufferGeometry().setFromPoints([a,b])
 let room=null,peers=[],myPeer=null;const avatars=new Map(),seen=new Map();let lastHit=null,lastKo=null;
 function connectRoom(r){if(!r)return;room=r;room.onPeers(ch=>{peers=ch.peers;const mine=peers.find(p=>p.sameTab);if(mine)myPeer=mine.peer;events();board();$('plN').textContent=1+others().length;if(!$('plOv').hidden)fillPlayers()},()=>{room=null})}
 const IN_CLAUDE=!!(window.claude&&window.claude.use);
-const BUILD='b202612140928';let updPending=null;
+const BUILD='b202612140933';let updPending=null;
 function checkUpdate(){if(IN_CLAUDE||!window.fetch)return;fetch(location.pathname+'?vc='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{const m=t&&t.match(/const BUILD='([^']+)'/);if(!m||m[1]===BUILD)return;
   if(!playing)location.replace(location.pathname+'?v='+m[1]+location.hash);else if(!updPending){updPending=m[1];say('Nuova versione del gioco: si aggiorna a fine partita')}}).catch(()=>{})}
 setTimeout(checkUpdate,1500);setInterval(checkUpdate,180000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
