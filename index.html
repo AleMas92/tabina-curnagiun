@@ -50,7 +50,8 @@ button,input{font:inherit;color:inherit}
 #board div{display:flex;justify-content:space-between;gap:10px}
 .pl span{display:block;font-size:12px;opacity:.85}.pl{pointer-events:auto;cursor:pointer;color:var(--ink);text-align:left;min-height:44px}.pl b{font-size:18px}
 .plist{list-style:none;margin:10px 0;padding:0}.plist li{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #e2d9c8}
-.plist i{width:14px;height:14px;border-radius:50%;display:block;border:1px solid #0003}.plist small{display:block;margin:0;font-size:12px}.plist b{font-variant-numeric:tabular-nums}
+.plist i{width:14px;height:14px;border-radius:50%;display:block;border:1px solid #0003}.plist small{display:block;margin:0;font-size:12px}.plist i.rk{border:0;width:16px;height:auto;font-style:normal;font-weight:700;font-size:13px;text-align:center}.joinb{background:#2f6a3c;color:#fff;border:0;border-radius:9px;padding:7px 10px;font-weight:700;font-size:13px}
+#joinTip{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);background:#2f6a3c;color:#fff;border:2px solid #fff6;border-radius:12px;padding:9px 14px;font-weight:700;font-size:14px;z-index:5;max-width:80vw}.plist b{font-variant-numeric:tabular-nums}
 .go.inv{background:#25d366;color:#08311a}.row2{display:flex;gap:10px}.row2 .go{margin-top:10px}
 .invited{background:#fff3c4;border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0}
 .cross{position:fixed;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:none}
@@ -97,6 +98,7 @@ button,input{font:inherit;color:inherit}
 <div id="dmgDir"></div>
 <div id="feed"></div>
 <div id="protTag" hidden>PROTETTO</div>
+<button id="joinTip" hidden></button>
 <div id="endOv" hidden><div class="endc"><h2 id="endT"></h2><ol id="endL"></ol><small id="endS"></small></div></div>
 <div class="hud">
   <div class="tag"><b id="place">Gattinara</b><span id="sub">Caricamento del paese…</span></div>
@@ -801,7 +803,7 @@ function tracer(a,b,col){const g=new THREE.BufferGeometry().setFromPoints([a,b])
 let room=null,peers=[],myPeer=null;const avatars=new Map(),seen=new Map();let lastHit=null,lastKo=null;
 function connectRoom(r){if(!r)return;room=r;room.onPeers(ch=>{peers=ch.peers;const mine=peers.find(p=>p.sameTab);if(mine)myPeer=mine.peer;events();board();$('plN').textContent=1+others().length;if(!$('plOv').hidden)fillPlayers()},()=>{room=null})}
 const IN_CLAUDE=!!(window.claude&&window.claude.use);
-const BUILD='b202612140933';let updPending=null;
+const BUILD='b202612141731';let updPending=null;
 function checkUpdate(){if(IN_CLAUDE||!window.fetch)return;fetch(location.pathname+'?vc='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{const m=t&&t.match(/const BUILD='([^']+)'/);if(!m||m[1]===BUILD)return;
   if(!playing)location.replace(location.pathname+'?v='+m[1]+location.hash);else if(!updPending){updPending=m[1];say('Nuova versione del gioco: si aggiorna a fine partita')}}).catch(()=>{})}
 setTimeout(checkUpdate,1500);setInterval(checkUpdate,180000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
@@ -864,7 +866,7 @@ voice.play={};voice.rx={};voice.tx=0;
 function directOK(rid){const v=rid&&voice.calls.get(rid);if(!v||!v.gain)return false;const pc=v.call&&v.call.peerConnection;return !!pc&&(pc.iceConnectionState==='connected'||pc.iceConnectionState==='completed')}
 function voiceRelayIn(pid,buf){if(!voice.ac)return;if(voice.ac.state!=='running'){try{voice.ac.resume()}catch(e){}return}
   const peer=others().find(p=>p.peer===pid);if(!peer)return;voice.rx[pid]=performance.now();if(directOK(peer.presence.rid))return; // c'è già l'audio diretto funzionante
-  const b=buf instanceof Uint8Array?buf:new Uint8Array(buf);if(b.length<10)return;const n=b.length-2,up=3,ac=voice.ac;
+  const b=buf instanceof Uint8Array?buf:new Uint8Array(buf);if(b.length<10)return;{const sq=b[0]|(b[1]<<8),D=voice.dup||(voice.dup={}),S=D[pid]||(D[pid]={l:[]});if(S.l.includes(sq))return;S.l.push(sq);if(S.l.length>40)S.l.shift()}const n=b.length-2,up=3,ac=voice.ac;
   const ab=ac.createBuffer(1,n*up,24000),ch=ab.getChannelData(0);let prev=0;for(let i=0;i<n;i++){const v=MU.dec[b[i+2]];for(let k=0;k<up;k++)ch[i*up+k]=prev+(v-prev)*(k+1)/up;prev=v}
   let st=voice.play[pid];if(!st){const g=ac.createGain();g.connect(ac.destination);st=voice.play[pid]={t:0,g}}
   const s=peer.presence,d=Math.hypot((+s.x||0)-me.x,(+s.z||0)-me.z);st.g.gain.value=(d<8?1:Math.max(.18,1-(d-8)/70))*1.6;
@@ -890,20 +892,27 @@ setInterval(voiceTick,1500);
 /* ---------- secondo canale: relay pubblico MQTT (passa da un server, funziona anche dove il collegamento diretto è bloccato) ---------- */
 async function mqttRoom(code){
   if(!window.mqtt){try{await loadScript('mqtt.min.js')}catch(e){await loadScript('https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js')}}
-  const base='tabina-curnagiun/v2/'+code.toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,40)+'/',cbs=[],mine={},state={};let up=false,cl=null,last='',lastAt=0;
-  const URLS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];let ui=0;
+  const base='tabina-curnagiun/v2/'+code.toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,40)+'/',cbs=[],mine={},state={};let last='',lastAt=0;
+  // tre server pubblici usati INSIEME: basta averne uno in comune per vedersi
+  const URLS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];
   const deliver=()=>{const list=Object.entries(state).map(([id,pr])=>({peer:id,sameTab:false,kind:'viewer',presence:pr}));for(const f of cbs)f({peers:list})};
-  function connect(){try{if(cl)cl.end(true)}catch(e){}
-    cl=mqtt.connect(URLS[ui%URLS.length],{clientId:'tc'+Math.random().toString(36).slice(2,10),connectTimeout:6000,reconnectPeriod:0,keepalive:20,clean:true});
-    cl.on('connect',()=>{up=true;cl.subscribe(base+'+',{qos:0});cl.subscribe(base+'a/+',{qos:0});cl.subscribe(logPrefix()+'+',{qos:0});cl.subscribe(weekPrefix()+'+',{qos:0})});
-    cl.on('message',(topic,buf)=>{if(topic.startsWith('tabina-curnagiun/log/')){logIn(topic,buf);return}if(topic.startsWith('tabina-curnagiun/week/')){weekIn(topic,buf);return}if(topic.startsWith(base+'a/')){if(buf.length<4000)voiceRelayIn(topic.slice(base.length+2),buf);return}if(buf.length>4096)return;let v;try{v=JSON.parse(buf.toString())}catch(e){return}const id=topic.slice(base.length);if(!v||typeof v!=='object'||!v.pid)return;state[id]=v;deliver()});
-    const fail=()=>{if(!up){ui++}up=false;setTimeout(connect,1500+Math.random()*1500)};cl.on('close',fail);cl.on('error',()=>{try{cl.end(true)}catch(e){}})}
-  connect();
-  setInterval(()=>{if(!up||!mine.pid)return;const j=JSON.stringify(mine),nw=Date.now();if(j===last&&nw-lastAt<1000)return;last=j;lastAt=nw;try{cl.publish(base+mine.pid,j,{qos:0})}catch(e){}},110);
-  voice.weekPub=(slug,j)=>{if(up)try{cl.publish(weekPrefix()+slug,j,{qos:0,retain:true})}catch(e){}};
-  voice.logOut=(slug,j)=>{if(up)try{cl.publish(logPrefix()+slug,j,{qos:0,retain:true})}catch(e){}};
-  voice.relayOut=bytes=>{if(up&&mine.pid)try{cl.publish(base+'a/'+mine.pid,bytes,{qos:0})}catch(e){}};
-  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>up,peers:()=>[]}}
+  const onMsg=(topic,buf)=>{if(topic.startsWith('tabina-curnagiun/log/')){logIn(topic,buf);return}if(topic.startsWith('tabina-curnagiun/week/')){weekIn(topic,buf);return}
+    if(topic.startsWith(base+'a/')){if(buf.length<4000)voiceRelayIn(topic.slice(base.length+2),buf);return}if(buf.length>8192)return;let v;try{v=JSON.parse(buf.toString())}catch(e){return}
+    const id=topic.slice(base.length);if(!v||typeof v!=='object'||!v.pid)return;const o=state[id];if(o&&o.pid===v.pid&&(+v.q||0)<(+o.q||0)&&(+o.q||0)-(+v.q||0)<1000)return;state[id]=v;deliver()};
+  const C=URLS.map(u=>({u,cl:null,up:false}));
+  function connect(c){try{if(c.cl)c.cl.end(true)}catch(e){}
+    const cl=c.cl=mqtt.connect(c.u,{clientId:'tc'+Math.random().toString(36).slice(2,10),connectTimeout:7000,reconnectPeriod:0,keepalive:20,clean:true});
+    cl.on('connect',()=>{c.up=true;cl.subscribe(base+'+',{qos:0});cl.subscribe(base+'a/+',{qos:0});cl.subscribe(logPrefix()+'+',{qos:0});cl.subscribe(weekPrefix()+'+',{qos:0})});
+    cl.on('message',(t,b)=>{try{onMsg(t,b)}catch(e){}});
+    cl.on('close',()=>{if(c.cl!==cl)return;c.up=false;setTimeout(()=>connect(c),2500+Math.random()*2500)});cl.on('error',()=>{try{cl.end(true)}catch(e){}})}
+  C.forEach(connect);
+  const pub=(t,m,o)=>{for(const c of C)if(c.up)try{c.cl.publish(t,m,o||{qos:0})}catch(e){}};
+  setInterval(()=>{if(!mine.pid)return;const j=JSON.stringify(mine),nw=Date.now();if(j===last&&nw-lastAt<1000)return;last=j;lastAt=nw;pub(base+mine.pid,j)},110);
+  voice.weekPub=(slug,j)=>pub(weekPrefix()+slug,j,{qos:0,retain:true});
+  voice.logOut=(slug,j)=>pub(logPrefix()+slug,j,{qos:0,retain:true});
+  voice.relayOut=bytes=>{if(mine.pid)pub(base+'a/'+mine.pid,bytes)};
+  voice.mqN=()=>C.filter(c=>c.up).length;
+  return{presence(p){for(const k in p){if(p[k]===null)delete mine[k];else mine[k]=p[k]}return Promise.resolve()},onPeers(f){cbs.push(f);return()=>{}},connected:()=>C.some(c=>c.up),peers:()=>[],mq:true}}
 /* ---------- chi ha giocato oggi (schede lasciate sul server pubblico + copia locale) ---------- */
 function dayKey(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function logPrefix(){return'tabina-curnagiun/log/'+dayKey()+'/'}
@@ -912,25 +921,30 @@ let DAY={day:dayKey(),recs:{}};try{const o=JSON.parse(localStorage.getItem('tc-d
 const myLog={f:0,bk:0,bd:0,based:false};
 function saveDay(){try{localStorage.setItem('tc-day',JSON.stringify(DAY))}catch(e){}}
 function mergeRec(slug,v){if(DAY.day!==dayKey())DAY={day:dayKey(),recs:{}};const o=DAY.recs[slug];
-  if(!o)DAY.recs[slug]={n:String(v.n||'?').slice(0,16),f:+v.f||+v.l,l:+v.l,k:+v.k||0,d:+v.d||0,mp:v.mp};
-  else{o.f=Math.min(o.f,+v.f||o.f);if(+v.l>=o.l){o.l=+v.l;o.n=String(v.n||o.n).slice(0,16);o.mp=v.mp||o.mp}o.k=Math.max(o.k,+v.k||0);o.d=Math.max(o.d,+v.d||0)}}
+  if(!o)DAY.recs[slug]={n:String(v.n||'?').slice(0,16),f:+v.f||+v.l,l:+v.l,k:+v.k||0,d:+v.d||0,mp:v.mp,g:v.g?String(v.g).slice(0,20):''};
+  else{o.f=Math.min(o.f,+v.f||o.f);if(+v.l>=o.l){o.l=+v.l;o.n=String(v.n||o.n).slice(0,16);o.mp=v.mp||o.mp;if(v.g)o.g=String(v.g).slice(0,20)}o.k=Math.max(o.k,+v.k||0);o.d=Math.max(o.d,+v.d||0)}}
 function logIn(topic,buf){if(!topic.startsWith(logPrefix())||!buf||!buf.length||buf.length>600)return;let v;try{v=JSON.parse(buf.toString())}catch(e){return}if(!v||!v.l)return;
   const slug=topic.slice(logPrefix().length);if(slug===slugOf(nick)&&!myLog.based&&playing){myLog.based=true;myLog.bk=+v.k||0;myLog.bd=+v.d||0;myLog.f=Math.min(myLog.f||Date.now(),+v.f||Date.now())}
   mergeRec(slug,v);saveDay()}
-function logOut(){if(!playing||!nick)return;const nw=Date.now();if(!myLog.f)myLog.f=nw;const v={n:nick,f:myLog.f,l:nw,k:myLog.bk+me.k,d:myLog.bd+me.d,mp:mapId};
-  mergeRec(slugOf(nick),v);for(const p of others()){const q=p.presence;if(q.n)mergeRec(slugOf(q.n),{n:q.n,l:nw,k:+q.k||0,d:+q.d||0,mp:q.mp})}saveDay();
+function logOut(){if(!playing||!nick)return;const nw=Date.now();if(!myLog.f)myLog.f=nw;const v={n:nick,f:myLog.f,l:nw,k:myLog.bk+me.k,d:myLog.bd+me.d,mp:mapId,g:gameCode};
+  mergeRec(slugOf(nick),v);for(const p of others()){const q=p.presence;if(q.n)mergeRec(slugOf(q.n),{n:q.n,l:nw,k:+q.k||0,d:+q.d||0,mp:q.mp,g:gameCode})}saveDay();
   if(voice.logOut)voice.logOut(slugOf(nick),JSON.stringify(v));weekOut()}
 setTimeout(function tick(){logOut();setTimeout(tick,45000)},6000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)logOut()});
+function joinGame(g,mp){try{localStorage.setItem('gp_code',g)}catch(e){}location.hash='#partita='+encodeURIComponent(g)+'&mappa='+(mp==='torre'?'torre':'piazza');location.reload()}
+setInterval(()=>{const el=$('joinTip');if(!el)return;if(!playing||others().length){el.hidden=true;return}const nw=Date.now();let best=null;
+  for(const[sl,r]of Object.entries(DAY.day===dayKey()?DAY.recs:{})){if(sl===slugOf(nick)||!r.g||(r.g===gameCode&&(r.mp||'piazza')===(mapId||'piazza'))||nw-r.l>100000)continue;if(!best||r.l>best.l)best=r}
+  if(best){el.textContent='Unisciti a '+best.n+' (partita "'+best.g+'")';el.onclick=()=>joinGame(best.g,best.mp);el.hidden=false}else el.hidden=true},4000);
 function fillDay(){const ul=$('dayList');if(!ul)return;ul.textContent='';const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
   const live=new Set(others().map(p=>slugOf(p.presence.n)));live.add(slugOf(nick));const rs=Object.entries(DAY.day===dayKey()?DAY.recs:{}).sort((a,b)=>b[1].l-a[1].l);
   for(const[sl,r]of rs){const li=document.createElement('li'),dot=document.createElement('i'),mid=document.createElement('span'),sc=document.createElement('b'),st=document.createElement('small');
-    const on=live.has(sl)||Date.now()-r.l<90000;dot.style.background=on?'#5fd35f':'#777';mid.textContent=r.n;st.textContent=(on?'online ora · dalle '+hm(r.f):hm(r.f)+'–'+hm(r.l))+' · '+(r.mp==='torre'?'collina':'piazza');mid.append(st);sc.textContent=r.k+' el.';li.append(dot,mid,sc);ul.append(li)}
+    const on=live.has(sl)||Date.now()-r.l<90000;dot.style.background=on?'#5fd35f':'#777';mid.textContent=r.n;st.textContent=(on?'online ora · dalle '+hm(r.f):hm(r.f)+'–'+hm(r.l))+' · '+(r.mp==='torre'?'collina':'piazza')+(r.g?' · partita "'+r.g+'"':'');mid.append(st);
+    if(on&&r.g&&(r.g!==gameCode||(r.mp||'piazza')!==(mapId||'piazza'))&&sl!==slugOf(nick)&&!live.has(sl)){const jb=document.createElement('button');jb.className='joinb';jb.textContent='Raggiungi';jb.onclick=()=>joinGame(r.g,r.mp);li.append(dot,mid,jb)}else{sc.textContent=r.k+' el.';li.append(dot,mid,sc)}ul.append(li)}
   if(!rs.length){const li=document.createElement('li');li.textContent='Ancora nessuno oggi';ul.append(li)}}
 /* ---------- i due canali insieme: vale il messaggio più recente di ciascun giocatore ---------- */
 async function hybridRoom(code){
   const pid='u'+Math.random().toString(36).slice(2,10),cbs=[],mine={pid},got={},recv={},stamp={};let chans=[],seq=0;
-  const net=()=>{const e=$('net');if(!e)return;const a=chans[0]&&chans[0].connected(),b=chans[1]&&chans[1].connected();e.textContent=(a||b)?('Collegato'+(a&&b?' · 2 canali':b?' · via server':' · diretto')):'Connessione…'};
+  const net=()=>{const e=$('net');if(!e)return;const P=chans.find(c=>!c.mq),M=chans.find(c=>c.mq),a=!!(P&&P.connected()),b=!!(M&&M.connected());const n=voice.mqN?voice.mqN():0;e.textContent=(a||b)?('Collegato'+(a&&b?' · diretto + '+n+' server':b?' · '+n+' server':' · diretto')):'Connessione…'};
   const emit=()=>{const nw=Date.now(),list=[{peer:pid,sameTab:true,isMe:true,kind:'viewer',presence:Object.assign({},mine)}];
     for(const id in got){if(nw-(recv[id]||0)>7000)continue;list.push({peer:id,sameTab:false,isMe:false,kind:'viewer',presence:got[id]})}for(const f of cbs)f({peers:list})};
   const take=ch=>{for(const p of ch.peers){if(p.sameTab)continue;const pr=p.presence||{},id=pr.pid;if(!id||id===pid||typeof id!=='string')continue;
@@ -1163,7 +1177,7 @@ function weekIn(topic,buf){if(!topic.startsWith(weekPrefix())||!buf||buf.length>
   if(slug===slugOf(nick)&&!WK.based&&playing){WK.based=true;WK.bk=+v.k||0;WK.bd=+v.d||0;WK.w=Math.max(WK.w,+v.w||0);WK.g=Math.max(WK.g,+v.g||0)}weekMerge(slug,v)}
 function weekOut(){if(!playing||!nick)return;const v={n:nick,k:WK.bk+me.k,d:WK.bd+me.d,w:WK.w,g:WK.g,l:Date.now()};weekMerge(slugOf(nick),v);if(voice.weekPub)voice.weekPub(slugOf(nick),JSON.stringify(v))}
 function fillWeek(){const ul=$('weekList');if(!ul)return;ul.textContent='';const rs=Object.values(WEEK.wk===weekKey()?WEEK.recs:{}).filter(r=>r.n).sort((a,b)=>b.w-a.w||b.k-a.k).slice(0,12);
-  rs.forEach((r,i)=>{const li=document.createElement('li'),mid=document.createElement('span'),sc=document.createElement('b'),st=document.createElement('small');mid.textContent=(i+1)+'. '+r.n;st.textContent=r.g+' partite · '+r.d+' morti';mid.append(st);sc.textContent=r.w+' vitt. · '+r.k+' el.';li.append(mid,sc);ul.append(li)});
+  rs.forEach((r,i)=>{const li=document.createElement('li'),mid=document.createElement('span'),sc=document.createElement('b'),st=document.createElement('small'),rk=document.createElement('i');rk.className='rk';rk.textContent=i+1;mid.textContent=r.n;st.textContent=r.g+' partite · '+r.d+' morti';mid.append(st);sc.textContent=r.w+' vitt. · '+r.k+' el.';li.append(rk,mid,sc);ul.append(li)});
   if(!rs.length){const li=document.createElement('li');li.textContent='Ancora nessuno questa settimana';ul.append(li)}}
 function setShield(){$('sh').style.width=me.sh+'%';$('shb').hidden=me.sh<=0}
 function setGren(){$('grN').textContent=me.gr;$('gren').classList.toggle('no',me.gr<=0)}
@@ -1331,7 +1345,7 @@ for(const id of['nick','code'])$(id).addEventListener('blur',()=>setTimeout(()=>
 addEventListener('orientationchange',()=>setTimeout(fixViewport,250));
 if(window.visualViewport)visualViewport.addEventListener('resize',()=>{if(scrollY||visualViewport.offsetTop)window.scrollTo(0,0)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)fixViewport()});
-function startGame(id){fixViewport();goFull();nick=($('nick').value.trim()||'Anonimo').slice(0,14);const code=($('code').value.trim()||'gattinara');try{localStorage.setItem('gp_nick',nick);localStorage.setItem('gp_col',color);localStorage.setItem('gp_code',code)}catch(e){}
+function startGame(id){fixViewport();goFull();nick=($('nick').value.trim()||'Anonimo').slice(0,14);const code=($('code').value.trim().toLowerCase().replace(/[^a-z0-9-]/g,'')||'gattinara');try{localStorage.setItem('gp_nick',nick);localStorage.setItem('gp_col',color);localStorage.setItem('gp_code',code)}catch(e){}
   gameCode=code;if(!IN_CLAUDE)try{history.replaceState(null,'','#partita='+encodeURIComponent(code)+'&mappa='+(id==='torre'?'torre':'piazza'))}catch(e){}
   if(!IN_CLAUDE){$('talk').hidden=false;try{voiceAudio()}catch(e){}(FIREBASE?fbRoom(id+'-'+code):hybridRoom(id+'-'+code)).then(connectRoom).catch(()=>{$('net').textContent='Multiplayer non disponibile'})}
   loadMap(id).then(()=>{
